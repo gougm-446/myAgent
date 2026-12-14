@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "allowImportingTsExtensions": true,
+    "baseUrl": ".",
+    "paths": {
+      "@my-agent/core": ["packages/core/src/index.ts"],
+      "@my-agent/providers": ["packages/providers/src/index.ts"],
+      "@my-agent/tools": ["packages/tools/src/index.ts"]
+    }
+  },
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/*/test/**/*.ts",
+    "apps/*/src/**/*.ts",
+    "evals/**/*.ts",
+    "vitest.config.ts"
+  ]
+}

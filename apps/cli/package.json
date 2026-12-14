@@ -1,0 +1,17 @@
+{
+  "name": "@my-agent/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "my-agent": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@my-agent/core": "workspace:*",
+    "@my-agent/providers": "workspace:*",
+    "@my-agent/tools": "workspace:*"
+  }
+}

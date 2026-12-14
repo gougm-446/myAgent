@@ -1,0 +1,13 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+
+# pnpm 11 的构建脚本白名单。只有 vite/vitest 依赖的 esbuild 需要执行安装脚本。
+allowBuilds:
+  esbuild: true
+  "@parcel/watcher": false
+  bufferutil: false
+  edgedriver: false
+  geckodriver: false
+  msw: false
+  utf-8-validate: false

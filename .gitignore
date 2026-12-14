@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.my-agent/
+evals/.runs/
+*.log
+.DS_Store
