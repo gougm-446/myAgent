@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline/promises";
@@ -15,7 +16,9 @@ import {
   type Approver,
   type Message,
   type ModelProvider,
+  type SummarizeHook,
 } from "@my-agent/core";
+import { MemoryStore, createMemoryTools } from "@my-agent/memory";
 import {
   ChatCompletionsProvider,
   MockProvider,
@@ -25,6 +28,9 @@ import { createCodingTools } from "@my-agent/tools";
 import { helpText, parseArgs, type CliOptions } from "./args.js";
 
 const AGENTS_DOC_MAX_CHARS = 8_000;
+const SUMMARY_INPUT_MAX_CHARS = 20_000;
+const SUMMARY_SYSTEM_PROMPT =
+  "把用户提供的历史对话压缩成不超过 200 字的事实摘要。保留结论、文件路径、命令与未完成事项；不要寒暄，只输出摘要。";
 const CODING_GUIDE = [
   "工作流约定：",
   "1. 修改已有文件前先读取它；精确替换用 apply_patch，新建文件用 write_file。",
@@ -50,11 +56,23 @@ async function main(): Promise<void> {
   }
 
   const cwd = path.resolve(options.cwd);
-  const registry = createToolRegistry(createCodingTools({ allowCommands: options.allowCommands }));
+  const memory = new MemoryStore({
+    projectFile: path.join(cwd, ".my-agent/memory.md"),
+    userFile: path.join(homedir(), ".my-agent/memory.md"),
+  });
+  try {
+    await memory.load();
+  } catch (error) {
+    process.stderr.write(`读取长期记忆失败：${describe(error)}\n`);
+  }
+  const registry = createToolRegistry([
+    ...createCodingTools({ allowCommands: options.allowCommands }),
+    ...createMemoryTools(memory),
+  ]);
   const policy = createDefaultPolicy({ root: cwd, confirmWrite: true, confirmExecute: true });
   const sessionDir = path.resolve(cwd, options.sessionDir);
   const agentsDoc = await loadAgentsDoc(cwd);
-  const system = [buildSystemPrompt(cwd), agentsDoc, CODING_GUIDE]
+  const system = [buildSystemPrompt(cwd), agentsDoc, memory.formatForSystem(), CODING_GUIDE]
     .filter((part) => part !== undefined)
     .join("\n\n");
 
@@ -117,6 +135,22 @@ async function main(): Promise<void> {
   };
 
   const onEvent = renderEvents(options.verbose);
+  const summarize: SummarizeHook | undefined = options.noSummary
+    ? undefined
+    : async ({ messages, signal }) => {
+        let text = "";
+        for await (const delta of provider.stream({
+          model: options.model,
+          system: SUMMARY_SYSTEM_PROMPT,
+          messages: [{ role: "user", content: renderHistory(messages) }],
+          tools: [],
+          signal,
+        })) {
+          if (delta.type === "text.delta") text += delta.text;
+          else if (delta.content !== "") text = delta.content;
+        }
+        return text.trim();
+      };
 
   const runOne = async (input: string): Promise<void> => {
     const result = await runTurn(input, {
@@ -129,6 +163,8 @@ async function main(): Promise<void> {
       system,
       history,
       maxSteps: options.maxSteps,
+      ...(options.contextLimit === undefined ? {} : { contextLimit: options.contextLimit }),
+      summarize,
       ...(options.timeoutSeconds === undefined
         ? {}
         : { turnTimeoutMs: Math.round(options.timeoutSeconds * 1000) }),
@@ -153,6 +189,7 @@ async function main(): Promise<void> {
       `my-agent · api=${options.api} · model=${options.model}`,
       `session=${sessionId}`,
       `cwd=${cwd}`,
+      `memory=${memory.list().length}`,
       `approve=${options.yes ? "auto" : interactive ? "ask" : "deny"}`,
       `commands=${options.allowCommands.join(",") || "none"}`,
     ].join(" · ") + "\n",
@@ -179,6 +216,28 @@ async function main(): Promise<void> {
   } finally {
     readline?.close();
   }
+}
+
+function renderHistory(messages: Message[]): string {
+  const lines: string[] = [];
+  for (const message of messages) {
+    if (message.role === "user") {
+      lines.push(`用户：${message.content}`);
+      continue;
+    }
+    if (message.role === "assistant") {
+      if (message.content !== "") lines.push(`助手：${message.content}`);
+      for (const call of message.toolCalls ?? []) {
+        lines.push(`助手调用工具 ${call.name}(${call.arguments})`);
+      }
+      continue;
+    }
+    lines.push(`工具 ${message.name} 返回：${message.content}`);
+  }
+  const text = lines.join("\n");
+  return text.length > SUMMARY_INPUT_MAX_CHARS
+    ? `${text.slice(0, SUMMARY_INPUT_MAX_CHARS)}\n…（更早内容已截断）`
+    : text;
 }
 
 /** 读取工作区约定文件；读不到就当作没有，不影响运行。 */
@@ -248,6 +307,11 @@ function renderEvents(verbose: boolean): (event: AgentEvent) => void {
       case "context.trim":
         process.stderr.write(
           `  [上下文] 省略 ${event.droppedMessages} 条较早消息（≈${event.estimatedTokens} tokens，预算 ${event.budgetTokens}）\n`,
+        );
+        break;
+      case "context.summary":
+        process.stderr.write(
+          `  [上下文] 已摘要 ${event.droppedMessages} 条较早消息（≈${event.estimatedTokens} tokens，预算 ${event.budgetTokens}）\n`,
         );
         break;
       case "agent.pre_step":

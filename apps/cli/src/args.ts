@@ -15,6 +15,10 @@ export interface CliOptions {
   sessionId: string | undefined;
   resume: boolean;
   maxSteps: number;
+  /** 单次请求的上下文预算，默认由 core 决定。 */
+  contextLimit: number | undefined;
+  /** 关闭超限时的模型摘要，退回直接省略。 */
+  noSummary: boolean;
   timeoutSeconds: number | undefined;
   /** 自动批准写文件与执行命令。 */
   yes: boolean;
@@ -36,6 +40,8 @@ export function parseArgs(argv: string[]): CliOptions {
   let sessionId: string | undefined = process.env.MY_AGENT_SESSION;
   let resume = false;
   let maxSteps = 20;
+  let contextLimit: number | undefined;
+  let noSummary = false;
   let timeoutSeconds: number | undefined;
   let yes = false;
   const allowCommands = (process.env.MY_AGENT_ALLOW_COMMANDS ?? "")
@@ -99,6 +105,18 @@ export function parseArgs(argv: string[]): CliOptions {
         maxSteps = Number.parseInt(next(index + 1, arg), 10);
         index += 1;
         break;
+      case "--context-limit": {
+        const value = Number.parseInt(next(index + 1, arg), 10);
+        if (!Number.isFinite(value) || value <= 0) {
+          throw new Error("--context-limit 必须是正整数");
+        }
+        contextLimit = value;
+        index += 1;
+        break;
+      }
+      case "--no-summary":
+        noSummary = true;
+        break;
       case "--timeout": {
         const value = Number.parseFloat(next(index + 1, arg));
         if (!Number.isFinite(value) || value <= 0) throw new Error("--timeout 必须是正数（秒）");
@@ -145,6 +163,8 @@ export function parseArgs(argv: string[]): CliOptions {
     sessionId,
     resume,
     maxSteps,
+    contextLimit,
+    noSummary,
     timeoutSeconds,
     yes,
     allowCommands,
@@ -188,6 +208,8 @@ export function helpText(): string {
     "  --session <id>       指定会话名；配合 --resume 恢复该会话",
     "  --resume             恢复最近的会话（或 --session 指定的会话）",
     "  --max-steps <n>      单轮最多步数，默认 20",
+    "  --context-limit <n>  单次请求上下文预算（tokens 估算）",
+    "  --no-summary         超限时直接省略旧消息，不调用模型做摘要",
     "  --timeout <秒>       单轮总超时，超时以 aborted 结束",
     "  -y, --yes            自动批准写入与命令执行（非交互环境必须显式开启）",
     "  --allow-command <前缀>  允许 run_command 执行的前缀，可重复",

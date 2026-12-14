@@ -7,6 +7,7 @@
     "baseUrl": ".",
     "paths": {
       "@my-agent/core": ["packages/core/src/index.ts"],
+      "@my-agent/memory": ["packages/memory/src/index.ts"],
       "@my-agent/providers": ["packages/providers/src/index.ts"],
       "@my-agent/tools": ["packages/tools/src/index.ts"]
     }

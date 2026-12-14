@@ -5,6 +5,7 @@ import {
   createToolRegistry,
   runTurn,
   type AgentEvent,
+  type Message,
   type ModelDelta,
   type ModelProvider,
   type ModelRequest,
@@ -235,6 +236,70 @@ describe("runTurn", () => {
     const trim = session.events.find((event) => event.type === "context.trim");
     expect(trim).toMatchObject({ droppedMessages: 2, keptMessages: 1 });
     expect(provider.requests[0]?.messages).toEqual([{ role: "user", content: "新问题" }]);
+    expect(provider.requests[0]?.system).toContain("已省略");
+  });
+
+  it("上下文超预算时用摘要替换被丢弃的历史，且每轮只摘要一次", async () => {
+    const provider = new ScriptedProvider([
+      toolCall("call_1", "echo", { text: "1" }),
+      [{ type: "done", content: "完成", toolCalls: [] }],
+    ]);
+    const session = new MemorySession();
+    const summarized: Message[][] = [];
+    const result = await runTurn("新问题", {
+      provider,
+      registry: createToolRegistry([echoTool]),
+      policy: createPermissivePolicy(),
+      session,
+      model: "test-model",
+      cwd: "/tmp",
+      contextLimit: 60,
+      history: [
+        { role: "user", content: "旧".repeat(500) },
+        { role: "assistant", content: "旧答".repeat(500) },
+      ],
+      summarize: ({ messages }) => {
+        summarized.push(messages);
+        return "用户之前要求处理旧任务。";
+      },
+    });
+
+    expect(result.reason).toBe("completed");
+    expect(summarized).toHaveLength(1);
+    expect(summarized[0]?.map((message) => message.role)).toEqual(["user", "assistant"]);
+    expect(session.events.find((event) => event.type === "context.summary")).toMatchObject({
+      droppedMessages: 2,
+      summary: "用户之前要求处理旧任务。",
+    });
+    expect(session.events.some((event) => event.type === "context.trim")).toBe(false);
+    expect(provider.requests[0]?.system).toContain("用户之前要求处理旧任务。");
+    // 第二步继续丢消息时复用同一份摘要，不再调用 summarize。
+    expect(provider.requests[1]?.system).toContain("用户之前要求处理旧任务。");
+    expect(summarized).toHaveLength(1);
+  });
+
+  it("摘要为空时回退为直接省略旧消息", async () => {
+    const provider = new ScriptedProvider([[{ type: "done", content: "好", toolCalls: [] }]]);
+    const session = new MemorySession();
+    await runTurn("新问题", {
+      provider,
+      registry: createToolRegistry([]),
+      policy: createPermissivePolicy(),
+      session,
+      model: "test-model",
+      cwd: "/tmp",
+      contextLimit: 60,
+      history: [
+        { role: "user", content: "旧".repeat(500) },
+        { role: "assistant", content: "旧答".repeat(500) },
+      ],
+      summarize: () => "   ",
+    });
+
+    expect(session.events.some((event) => event.type === "context.summary")).toBe(false);
+    expect(session.events.find((event) => event.type === "context.trim")).toMatchObject({
+      droppedMessages: 2,
+    });
     expect(provider.requests[0]?.system).toContain("已省略");
   });
 

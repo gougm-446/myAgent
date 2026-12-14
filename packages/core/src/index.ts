@@ -35,6 +35,8 @@ export type {
   PreStepInput,
   PreStepPatch,
   RunTurnOptions,
+  SummarizeHook,
+  SummarizeInput,
   TurnResult,
 } from "./loop.js";
 export { buildSystemPrompt, runTurn } from "./loop.js";

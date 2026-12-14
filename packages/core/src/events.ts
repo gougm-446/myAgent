@@ -28,6 +28,13 @@ export type AgentEvent =
       estimatedTokens: number;
       budgetTokens: number;
     })
+  | (EventBase & {
+      type: "context.summary";
+      droppedMessages: number;
+      summary: string;
+      estimatedTokens: number;
+      budgetTokens: number;
+    })
   | (EventBase & { type: "agent.pre_step"; step: number; note: string })
   | (EventBase & { type: "turn.end"; reason: TurnEndReason; text: string; error?: string });
 

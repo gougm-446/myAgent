@@ -35,6 +35,16 @@ export type PreStepHook = (
   input: PreStepInput,
 ) => PreStepPatch | undefined | Promise<PreStepPatch | undefined>;
 
+export interface SummarizeInput {
+  /** 即将被预算丢弃的较早消息。 */
+  messages: Message[];
+  cwd: string;
+  signal?: AbortSignal;
+}
+
+/** 把被丢弃的历史压缩成摘要；返回空字符串表示放弃摘要。 */
+export type SummarizeHook = (input: SummarizeInput) => Promise<string> | string;
+
 export interface RunTurnOptions {
   provider: ModelProvider;
   registry: ToolRegistry;
@@ -54,6 +64,8 @@ export interface RunTurnOptions {
   /** 同一批只读工具是否并发执行，默认 true。 */
   parallelReads?: boolean;
   preStep?: PreStepHook;
+  /** 上下文超限时用它压缩被丢弃的消息，替代直接省略。 */
+  summarize?: SummarizeHook;
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
   /** 接上审批交互后，policy 返回 ask 时由它决定是否放行。 */
@@ -76,6 +88,7 @@ const DEFAULT_CONTEXT_LIMIT = 190_000;
 /** 给消息格式、工具 schema 序列化误差留的余量。 */
 const CONTEXT_SAFETY_TOKENS = 2_000;
 const PRE_STEP_NOTE_LIMIT = 400;
+const SUMMARY_MAX_CHARS = 2_000;
 
 export function buildSystemPrompt(cwd: string): string {
   return [
@@ -103,6 +116,8 @@ export async function runTurn(input: string, options: RunTurnOptions): Promise<T
   let seq = 0;
   let steps = 0;
   let lastText = "";
+  let summary: { text: string; dropped: number } | undefined;
+  let summaryAttempted = false;
 
   const emit = async (draft: AgentEventDraft): Promise<void> => {
     const event = {
@@ -229,14 +244,41 @@ export async function runTurn(input: string, options: RunTurnOptions): Promise<T
       );
       const trimmed = trimToBudget(messages, budgetTokens);
       if (trimmed.dropped > 0) {
-        system = `${system}\n\n（更早的 ${trimmed.dropped} 条消息已省略）`;
-        await emit({
-          type: "context.trim",
-          droppedMessages: trimmed.dropped,
-          keptMessages: trimmed.messages.length,
-          estimatedTokens: estimateMessagesTokens(messages),
-          budgetTokens,
-        });
+        if (!summaryAttempted && options.summarize) {
+          summaryAttempted = true;
+          const text = (
+            await options.summarize({
+              messages: messages.slice(0, trimmed.dropped),
+              cwd,
+              signal: turnSignal,
+            })
+          ).trim();
+          if (text !== "") {
+            summary = { text: truncate(text, SUMMARY_MAX_CHARS), dropped: trimmed.dropped };
+            await emit({
+              type: "context.summary",
+              droppedMessages: trimmed.dropped,
+              summary: summary.text,
+              estimatedTokens: estimateMessagesTokens(messages),
+              budgetTokens,
+            });
+          }
+        }
+        if (summary === undefined) {
+          system = `${system}\n\n（更早的 ${trimmed.dropped} 条消息已省略）`;
+          await emit({
+            type: "context.trim",
+            droppedMessages: trimmed.dropped,
+            keptMessages: trimmed.messages.length,
+            estimatedTokens: estimateMessagesTokens(messages),
+            budgetTokens,
+          });
+        } else {
+          system = `${system}\n\n（更早的 ${summary.dropped} 条消息的摘要）\n${summary.text}`;
+          if (trimmed.dropped > summary.dropped) {
+            system += `\n（另有 ${trimmed.dropped - summary.dropped} 条较新的消息因预算被省略）`;
+          }
+        }
       }
 
       let stepText = "";

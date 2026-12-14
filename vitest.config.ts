@@ -8,6 +8,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@my-agent/core": path.join(root, "packages/core/src/index.ts"),
+      "@my-agent/memory": path.join(root, "packages/memory/src/index.ts"),
       "@my-agent/providers": path.join(root, "packages/providers/src/index.ts"),
       "@my-agent/tools": path.join(root, "packages/tools/src/index.ts"),
     },

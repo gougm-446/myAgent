@@ -11,6 +11,9 @@ importers:
       '@my-agent/core':
         specifier: workspace:*
         version: link:packages/core
+      '@my-agent/memory':
+        specifier: workspace:*
+        version: link:packages/memory
       '@my-agent/providers':
         specifier: workspace:*
         version: link:packages/providers
@@ -32,6 +35,9 @@ importers:
       '@my-agent/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@my-agent/memory':
+        specifier: workspace:*
+        version: link:../../packages/memory
       '@my-agent/providers':
         specifier: workspace:*
         version: link:../../packages/providers
@@ -40,6 +46,12 @@ importers:
         version: link:../../packages/tools
 
   packages/core: {}
+
+  packages/memory:
+    dependencies:
+      '@my-agent/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/providers:
     dependencies:
