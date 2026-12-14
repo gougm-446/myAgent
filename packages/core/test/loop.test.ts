@@ -374,4 +374,54 @@ describe("runTurn", () => {
     expect(toolMessage?.content).toContain("输出已截断");
     expect(toolMessage?.content.length).toBeLessThan(50);
   });
+
+  it("审批通过才执行写入工具，拒绝时把原因交回模型", async () => {
+    let executed = 0;
+    const writeTool: ToolDefinition = {
+      name: "write_x",
+      description: "写文件",
+      parameters: { type: "object", properties: {} },
+      permission: "write",
+      scopes: () => ["a.txt"],
+      execute: () => {
+        executed += 1;
+        return { ok: true, output: "已写" };
+      },
+    };
+
+    const run = async (approved: boolean) => {
+      const provider = new ScriptedProvider([
+        toolCall("w1", "write_x", {}),
+        [{ type: "done", content: "完成", toolCalls: [] }],
+      ]);
+      const session = new MemorySession();
+      const result = await runTurn("写一下", {
+        provider,
+        registry: createToolRegistry([writeTool]),
+        policy: createDefaultPolicy({ root: "/tmp", confirmWrite: true }),
+        session,
+        model: "test-model",
+        cwd: "/tmp",
+        approve: () => approved,
+      });
+      return { result, session };
+    };
+
+    const denied = await run(false);
+    expect(denied.result.reason).toBe("completed");
+    expect(executed).toBe(0);
+    expect(denied.session.events.find((event) => event.type === "policy.decision")).toMatchObject({
+      effect: "deny",
+    });
+    expect(denied.session.events.find((event) => event.type === "tool.result")).toMatchObject({
+      ok: false,
+    });
+
+    const allowed = await run(true);
+    expect(allowed.result.reason).toBe("completed");
+    expect(executed).toBe(1);
+    expect(allowed.session.events.find((event) => event.type === "tool.result")).toMatchObject({
+      ok: true,
+    });
+  });
 });

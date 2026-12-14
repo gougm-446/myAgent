@@ -65,6 +65,28 @@ describe("createDefaultPolicy", () => {
       (await relaxed.decide({ tool: tool("execute"), args: {}, cwd: root, scopes: [] })).effect,
     ).toBe("allow");
   });
+
+  it("confirmWrite / confirmExecute 返回 ask，交给审批交互", async () => {
+    const policy = createDefaultPolicy({ root, confirmWrite: true, confirmExecute: true });
+    expect(
+      (await policy.decide({ tool: tool("write"), args: {}, cwd: root, scopes: [] })).effect,
+    ).toBe("ask");
+    expect(
+      (await policy.decide({ tool: tool("execute"), args: {}, cwd: root, scopes: [] })).effect,
+    ).toBe("ask");
+  });
+
+  it("写入路径越界时即使 allowWrite 也拒绝", async () => {
+    const policy = createDefaultPolicy({ root, allowWrite: true });
+    const decision = await policy.decide({
+      tool: tool("write"),
+      args: {},
+      cwd: root,
+      scopes: ["../outside.txt"],
+    });
+    expect(decision.effect).toBe("deny");
+    expect(decision.reason).toContain("超出工作区");
+  });
 });
 
 describe("isPathInside", () => {

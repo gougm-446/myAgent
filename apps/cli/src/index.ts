@@ -12,6 +12,7 @@ import {
   replayMessages,
   runTurn,
   type AgentEvent,
+  type Approver,
   type Message,
   type ModelProvider,
 } from "@my-agent/core";
@@ -20,10 +21,16 @@ import {
   MockProvider,
   ResponsesProvider,
 } from "@my-agent/providers";
-import { readOnlyTools } from "@my-agent/tools";
+import { createCodingTools } from "@my-agent/tools";
 import { helpText, parseArgs, type CliOptions } from "./args.js";
 
 const AGENTS_DOC_MAX_CHARS = 8_000;
+const CODING_GUIDE = [
+  "工作流约定：",
+  "1. 修改已有文件前先读取它；精确替换用 apply_patch，新建文件用 write_file。",
+  "2. 修改后运行项目已有的验证命令（例如 pnpm typecheck、pnpm test），只有工具返回成功才能说验证通过。",
+  "3. 不要修改工作区之外的文件；不要执行白名单之外或具有破坏性的命令。",
+].join("\n");
 
 async function main(): Promise<void> {
   let options: CliOptions;
@@ -43,11 +50,13 @@ async function main(): Promise<void> {
   }
 
   const cwd = path.resolve(options.cwd);
-  const registry = createToolRegistry(readOnlyTools);
-  const policy = createDefaultPolicy({ root: cwd });
+  const registry = createToolRegistry(createCodingTools({ allowCommands: options.allowCommands }));
+  const policy = createDefaultPolicy({ root: cwd, confirmWrite: true, confirmExecute: true });
   const sessionDir = path.resolve(cwd, options.sessionDir);
   const agentsDoc = await loadAgentsDoc(cwd);
-  const system = [buildSystemPrompt(cwd), agentsDoc].filter((part) => part !== undefined).join("\n\n");
+  const system = [buildSystemPrompt(cwd), agentsDoc, CODING_GUIDE]
+    .filter((part) => part !== undefined)
+    .join("\n\n");
 
   let sessionId = options.sessionId ?? `cli_${new Date().toISOString().replace(/[:.]/g, "-")}`;
   let history: Message[] = [];
@@ -82,6 +91,31 @@ async function main(): Promise<void> {
   const controller = new AbortController();
   process.on("SIGINT", () => controller.abort());
 
+  const interactive = process.stdin.isTTY === true;
+  let readline: ReturnType<typeof createInterface> | undefined;
+  const getReadline = (): ReturnType<typeof createInterface> =>
+    (readline ??= createInterface({ input: process.stdin, output: process.stdout }));
+
+  const approve: Approver = async (request) => {
+    let preview: string | undefined;
+    try {
+      preview = await request.tool.preview?.(request.args, { cwd: request.cwd });
+    } catch (error) {
+      preview = `预览生成失败：${describe(error)}`;
+    }
+    if (preview !== undefined && preview !== "") process.stderr.write(`\n${preview}\n`);
+    if (options.yes) {
+      process.stderr.write(`  [审批] 自动批准 ${request.tool.name}\n`);
+      return true;
+    }
+    if (!interactive) {
+      process.stderr.write(`  [审批] 非交互环境未加 --yes，拒绝 ${request.tool.name}\n`);
+      return false;
+    }
+    const answer = await getReadline().question(`批准执行 ${request.tool.name}？[y/N] `);
+    return /^y(es)?$/i.test(answer.trim());
+  };
+
   const onEvent = renderEvents(options.verbose);
 
   const runOne = async (input: string): Promise<void> => {
@@ -98,6 +132,7 @@ async function main(): Promise<void> {
       ...(options.timeoutSeconds === undefined
         ? {}
         : { turnTimeoutMs: Math.round(options.timeoutSeconds * 1000) }),
+      approve,
       signal: controller.signal,
       onEvent,
     });
@@ -114,16 +149,22 @@ async function main(): Promise<void> {
   };
 
   process.stderr.write(
-    `my-agent · api=${options.api} · model=${options.model} · session=${sessionId} · cwd=${cwd}\n`,
+    [
+      `my-agent · api=${options.api} · model=${options.model}`,
+      `session=${sessionId}`,
+      `cwd=${cwd}`,
+      `approve=${options.yes ? "auto" : interactive ? "ask" : "deny"}`,
+      `commands=${options.allowCommands.join(",") || "none"}`,
+    ].join(" · ") + "\n",
   );
 
-  if (options.prompt !== "") {
-    await runOne(options.prompt);
-    return;
-  }
-
-  const repl = createInterface({ input: process.stdin, output: process.stdout });
   try {
+    if (options.prompt !== "") {
+      await runOne(options.prompt);
+      return;
+    }
+
+    const repl = getReadline();
     while (true) {
       let line: string;
       try {
@@ -136,7 +177,7 @@ async function main(): Promise<void> {
       await runOne(line);
     }
   } finally {
-    repl.close();
+    readline?.close();
   }
 }
 

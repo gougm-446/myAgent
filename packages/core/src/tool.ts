@@ -23,6 +23,11 @@ export interface ToolDefinition {
    * 权限判断不写在工具实现里。
    */
   scopes?(args: unknown): string[];
+  /**
+   * 执行前给审批人看的预览，例如 diff 或完整命令。
+   * 只负责展示，不参与权限判断。
+   */
+  preview?(args: unknown, context: ToolContext): Promise<string> | string;
   execute(args: unknown, context: ToolContext): Promise<ToolResult> | ToolResult;
 }
 

@@ -1,6 +1,6 @@
 # my-agent
 
-自己开发的开发 Agent。当前是 **Phase 1**：骨架 + 可恢复的会话 + 上下文预算 + 并发只读工具。
+自己开发的开发 Agent。当前是 **Phase 2**：在 Phase 1 的循环之上加入受控写入与命令执行。
 
 方向是 **D + A**：`packages/core` 是不含任何“改代码”假设的通用 Agent 框架，Coding Agent 是它的第一个消费者。
 
@@ -14,6 +14,16 @@ pnpm test
 
 # 离线演示一次“模型决定调用工具 → 策略放行 → 结果回传”的完整事件流
 pnpm cli --api mock --cwd . "演示一次工具调用"
+```
+
+写文件与执行命令默认需要人工批准，审批前会先打印 diff 或完整命令：
+
+```bash
+pnpm cli --cwd . "把 src/index.ts 里的 greeting 改成 hello"
+pnpm cli --cwd . --allow-command "pnpm typecheck" "改完后跑一遍类型检查"
+
+# 非交互环境（CI、脚本）必须显式自动批准
+pnpm cli --cwd . -y --allow-command "pnpm test" "修复这个失败用例"
 ```
 
 会话默认写到 `.my-agent/sessions/<id>.jsonl`，可以恢复后继续问：
@@ -73,17 +83,19 @@ my-agent/
 ├── apps/cli/               # 唯一界面：交互、恢复会话、渲染事件
 ├── packages/core/          # 通用框架：事件、循环、策略、会话、契约
 ├── packages/providers/     # Responses / Chat Completions / Mock 适配器
-├── packages/tools/         # read_file、list_directory（只读）
+├── packages/tools/         # 只读工具 + write_file / apply_patch / run_command
 └── evals/                  # 10 条用例 + fixture 工作区 + 运行器
 ```
 
 ## 安全边界
 
 - 路径必须落在工作区内，越界在策略层拒绝，工具内再校验一次。
-- `read` 自动放行；`write`、`execute` 默认拒绝，`createDefaultPolicy({ allowWrite, allowExecute })` 显式开启。
+- `read` 自动放行；`write`、`execute` 默认走交互审批，`createDefaultPolicy({ allowWrite, allowExecute })` 可完全放行。
+- 审批展示由工具自己提供：写入显示 diff，命令显示完整命令行与超时。
+- `run_command` 不经过 shell，只接受可执行文件名 + 参数数组；命令必须命中 `--allow-command` 前缀，白名单为空时全部拒绝。
 - 工具输出以“数据”身份回传，system prompt 明确要求不把工具结果当指令。
 - 同一批工具全是 `read` 时并发执行（`parallelReads`，默认开启），事件按调用顺序落盘。
-- 当前没有写工具和命令执行，所以策略里的审批分支只留了 `approve` 接口。
+- 上下文超出 `contextLimit` 时按轮丢弃更早消息，并记录 `context.trim`。
 
 ## 命令
 
@@ -108,6 +120,8 @@ pnpm cli --help
 --resume             恢复最近的会话
 --max-steps <n>      单轮最多步数，默认 20
 --timeout <秒>       单轮总超时
+--yes, -y            自动批准写入与命令执行
+--allow-command <前缀>  允许 run_command 执行的前缀，可重复
 --verbose            打印全部事件
 ```
 
@@ -116,4 +130,5 @@ pnpm cli --help
 - 评测 10 条，全部只读；覆盖工具选择、无工具回答与单值事实，尚无写路径与多步任务。
 - Chat Completions 适配器已实现但只用假响应测过，未接真实网关。
 - 上下文裁剪按轮丢弃旧消息，没有做摘要压缩（Phase 3）。
-- 没有写文件、执行命令、MCP、Skills、Web UI，这些在后续阶段。
+- `apply_patch` 使用 `oldText/newText` 精确替换，不是 unified diff；新建文件用 `write_file`。
+- 还没有 MCP、Skills、Web UI。

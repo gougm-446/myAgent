@@ -32,10 +32,10 @@
 
 ### Phase 2 Coding Agent（W3）
 
-- [ ] `apply_patch`、`write_file`、`run_command`（白名单）
-- [ ] diff 预览与审批交互（CLI 问答）
-- [ ] verify runner：typecheck / test，失败结果自动回传模型
-- [ ] 项目规则文件读取（AGENTS.md）
+- [x] `apply_patch`、`write_file`、`run_command`（白名单，无 shell）
+- [x] diff 预览与审批交互（CLI 问答，`--yes` 用于非交互）
+- [x] verify runner：通过 `run_command` 执行 typecheck / test，输出自动回传模型
+- [x] 项目规则文件读取（AGENTS.md）
 
 验收：在真实仓库修一个小 bug，产出 diff + 验证结果；未批准时一个字节都不写。
 

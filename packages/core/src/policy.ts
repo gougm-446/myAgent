@@ -23,6 +23,10 @@ export interface DefaultPolicyOptions {
   root: string;
   allowWrite?: boolean;
   allowExecute?: boolean;
+  /** 写入返回 ask，由交互审批决定；allowWrite 优先。 */
+  confirmWrite?: boolean;
+  /** 执行返回 ask，由交互审批决定；allowExecute 优先。 */
+  confirmExecute?: boolean;
 }
 
 export function isPathInside(root: string, target: string): boolean {
@@ -38,23 +42,25 @@ export function createDefaultPolicy(options: DefaultPolicyOptions): Policy {
   const root = path.resolve(options.root);
   return {
     decide({ tool, scopes, cwd }) {
-      if (tool.permission === "read") {
-        for (const scope of scopes) {
-          const absolute = path.isAbsolute(scope) ? scope : path.resolve(cwd, scope);
-          if (!isPathInside(root, absolute)) {
-            return {
-              effect: "deny",
-              reason: `${absolute} 超出工作区 ${root}`,
-            };
-          }
+      for (const scope of scopes) {
+        const absolute = path.isAbsolute(scope) ? scope : path.resolve(cwd, scope);
+        if (!isPathInside(root, absolute)) {
+          return {
+            effect: "deny",
+            reason: `${absolute} 超出工作区 ${root}`,
+          };
         }
+      }
+      if (tool.permission === "read") {
         return { effect: "allow", reason: "读取工作区内文件" };
       }
-      if (tool.permission === "write" && options.allowWrite) {
-        return { effect: "allow", reason: "本次运行已允许写入" };
+      if (tool.permission === "write") {
+        if (options.allowWrite) return { effect: "allow", reason: "本次运行已允许写入" };
+        if (options.confirmWrite) return { effect: "ask", reason: "写入需要人工批准" };
       }
-      if (tool.permission === "execute" && options.allowExecute) {
-        return { effect: "allow", reason: "本次运行已允许执行命令" };
+      if (tool.permission === "execute") {
+        if (options.allowExecute) return { effect: "allow", reason: "本次运行已允许执行命令" };
+        if (options.confirmExecute) return { effect: "ask", reason: "执行命令需要人工批准" };
       }
       return {
         effect: "deny",

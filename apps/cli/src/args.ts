@@ -16,6 +16,10 @@ export interface CliOptions {
   resume: boolean;
   maxSteps: number;
   timeoutSeconds: number | undefined;
+  /** 自动批准写文件与执行命令。 */
+  yes: boolean;
+  /** run_command 的命令前缀白名单。 */
+  allowCommands: string[];
   verbose: boolean;
 }
 
@@ -33,6 +37,11 @@ export function parseArgs(argv: string[]): CliOptions {
   let resume = false;
   let maxSteps = 20;
   let timeoutSeconds: number | undefined;
+  let yes = false;
+  const allowCommands = (process.env.MY_AGENT_ALLOW_COMMANDS ?? "")
+    .split(/[,\n]/)
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
   let verbose = false;
   const headers = parseHeaders(process.env.MY_AGENT_HEADERS);
   const words: string[] = [];
@@ -97,6 +106,17 @@ export function parseArgs(argv: string[]): CliOptions {
         index += 1;
         break;
       }
+      case "-y":
+      case "--yes":
+        yes = true;
+        break;
+      case "--allow-command": {
+        const value = next(index + 1, arg).trim();
+        if (value === "") throw new Error("--allow-command 不能为空");
+        allowCommands.push(value);
+        index += 1;
+        break;
+      }
       case "--verbose":
         verbose = true;
         break;
@@ -126,6 +146,8 @@ export function parseArgs(argv: string[]): CliOptions {
     resume,
     maxSteps,
     timeoutSeconds,
+    yes,
+    allowCommands,
     verbose,
   };
 }
@@ -167,6 +189,8 @@ export function helpText(): string {
     "  --resume             恢复最近的会话（或 --session 指定的会话）",
     "  --max-steps <n>      单轮最多步数，默认 20",
     "  --timeout <秒>       单轮总超时，超时以 aborted 结束",
+    "  -y, --yes            自动批准写入与命令执行（非交互环境必须显式开启）",
+    "  --allow-command <前缀>  允许 run_command 执行的前缀，可重复",
     "  --verbose            打印全部事件",
     "  -h, --help           显示帮助",
     "",
@@ -174,6 +198,7 @@ export function helpText(): string {
     "  MY_AGENT_BASE_URL / MY_AGENT_API_KEY / MY_AGENT_MODEL / MY_AGENT_API",
     "  MY_AGENT_HEADERS     额外请求头，JSON 对象",
     "  MY_AGENT_SESSION     会话名，等价于 --session",
+    "  MY_AGENT_ALLOW_COMMANDS  命令白名单，逗号分隔",
     "",
     "示例",
     "  MY_AGENT_BASE_URL=http://127.0.0.1:65534/api/saas/openai/v1 \\",
@@ -181,6 +206,7 @@ export function helpText(): string {
     '  my-agent --api mock --cwd . "演示一次工具调用"',
     "  my-agent --cwd . --resume",
     "  my-agent --cwd . --session refactor --resume --timeout 120",
+    '  my-agent --cwd . -y --allow-command "pnpm test" "修一下这个 bug"',
     "",
   ].join("\n");
 }
