@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { AgentEvent } from "./events.js";
 
@@ -49,4 +49,34 @@ export class JsonlSessionStore implements SessionAppender {
     }
     return events;
   }
+}
+
+export interface SessionInfo {
+  id: string;
+  file: string;
+  mtimeMs: number;
+  size: number;
+}
+
+export async function listSessions(dir: string): Promise<SessionInfo[]> {
+  let files: string[];
+  try {
+    files = await readdir(path.resolve(dir));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  const sessions: SessionInfo[] = [];
+  for (const file of files) {
+    if (!file.endsWith(".jsonl")) continue;
+    const full = path.resolve(dir, file);
+    const info = await stat(full);
+    sessions.push({
+      id: file.slice(0, -".jsonl".length),
+      file: full,
+      mtimeMs: info.mtimeMs,
+      size: info.size,
+    });
+  }
+  return sessions.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }

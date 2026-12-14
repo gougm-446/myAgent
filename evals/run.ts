@@ -54,6 +54,7 @@ for (const item of cases) {
     model,
     cwd,
     maxSteps: 6,
+    turnTimeoutMs: item.timeoutMs ?? 60_000,
     onEvent: (event) => events.push(event),
   });
 
@@ -65,6 +66,9 @@ for (const item of cases) {
     if (!usedTool(toolCalls, expected)) {
       problems.push(`没有按预期调用 ${expected.name}(${expected.argsIncludes ?? "*"})`);
     }
+  }
+  if (item.expect.forbidTools === true && toolCalls.length > 0) {
+    problems.push(`不应该调用工具，实际调用了 ${toolCalls.map((call) => call.name).join("、")}`);
   }
   const finalText = result.text.toLowerCase();
   for (const needle of item.expect.textIncludes ?? []) {

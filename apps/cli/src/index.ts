@@ -1,11 +1,15 @@
 #!/usr/bin/env node
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import {
   JsonlSessionStore,
+  buildSystemPrompt,
   createDefaultPolicy,
   createToolRegistry,
+  listSessions,
+  replayMessages,
   runTurn,
   type AgentEvent,
   type Message,
@@ -18,6 +22,8 @@ import {
 } from "@my-agent/providers";
 import { readOnlyTools } from "@my-agent/tools";
 import { helpText, parseArgs, type CliOptions } from "./args.js";
+
+const AGENTS_DOC_MAX_CHARS = 8_000;
 
 async function main(): Promise<void> {
   let options: CliOptions;
@@ -39,14 +45,43 @@ async function main(): Promise<void> {
   const cwd = path.resolve(options.cwd);
   const registry = createToolRegistry(readOnlyTools);
   const policy = createDefaultPolicy({ root: cwd });
+  const sessionDir = path.resolve(cwd, options.sessionDir);
+  const agentsDoc = await loadAgentsDoc(cwd);
+  const system = [buildSystemPrompt(cwd), agentsDoc].filter((part) => part !== undefined).join("\n\n");
+
+  let sessionId = options.sessionId ?? `cli_${new Date().toISOString().replace(/[:.]/g, "-")}`;
+  let history: Message[] = [];
+  if (options.resume) {
+    const sessions = await listSessions(sessionDir);
+    const target =
+      options.sessionId === undefined
+        ? sessions[0]
+        : sessions.find((session) => session.id === options.sessionId);
+    if (target === undefined) {
+      process.stderr.write(
+        options.sessionId === undefined
+          ? "没有可恢复的会话，开始新会话\n"
+          : `没有找到会话 ${options.sessionId}，开始新会话\n`,
+      );
+    } else {
+      sessionId = target.id;
+      const replay = replayMessages(await new JsonlSessionStore({ dir: sessionDir, sessionId }).read());
+      history = replay.messages;
+      const synthesized =
+        replay.synthesizedToolResults > 0
+          ? `，补齐 ${replay.synthesizedToolResults} 条中断结果`
+          : "";
+      process.stderr.write(`已恢复会话 ${sessionId}：${replay.turns} 轮（${history.length} 条消息${synthesized}）\n`);
+    }
+  }
+
   const session = new JsonlSessionStore({
-    dir: path.resolve(cwd, options.sessionDir),
-    sessionId: `cli_${new Date().toISOString().replace(/[:.]/g, "-")}`,
+    dir: sessionDir,
+    sessionId,
   });
   const controller = new AbortController();
   process.on("SIGINT", () => controller.abort());
 
-  let history: Message[] = [];
   const onEvent = renderEvents(options.verbose);
 
   const runOne = async (input: string): Promise<void> => {
@@ -57,8 +92,12 @@ async function main(): Promise<void> {
       session,
       model: options.model,
       cwd,
+      system,
       history,
       maxSteps: options.maxSteps,
+      ...(options.timeoutSeconds === undefined
+        ? {}
+        : { turnTimeoutMs: Math.round(options.timeoutSeconds * 1000) }),
       signal: controller.signal,
       onEvent,
     });
@@ -74,7 +113,9 @@ async function main(): Promise<void> {
     }
   };
 
-  process.stderr.write(`my-agent · api=${options.api} · model=${options.model} · cwd=${cwd}\n`);
+  process.stderr.write(
+    `my-agent · api=${options.api} · model=${options.model} · session=${sessionId} · cwd=${cwd}\n`,
+  );
 
   if (options.prompt !== "") {
     await runOne(options.prompt);
@@ -97,6 +138,24 @@ async function main(): Promise<void> {
   } finally {
     repl.close();
   }
+}
+
+/** 读取工作区约定文件；读不到就当作没有，不影响运行。 */
+async function loadAgentsDoc(cwd: string): Promise<string | undefined> {
+  for (const name of ["AGENTS.md", "AGENT.md"]) {
+    try {
+      const raw = await readFile(path.join(cwd, name), "utf8");
+      const text =
+        raw.length > AGENTS_DOC_MAX_CHARS
+          ? `${raw.slice(0, AGENTS_DOC_MAX_CHARS)}\n…（已截断）`
+          : raw;
+      return `工作区约定（${name}）：\n${text}`;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      process.stderr.write(`读取 ${name} 失败：${describe(error)}\n`);
+    }
+  }
+  return undefined;
 }
 
 function createProvider(options: CliOptions): ModelProvider {
@@ -144,6 +203,14 @@ function renderEvents(verbose: boolean): (event: AgentEvent) => void {
         break;
       case "tool.result":
         process.stderr.write(`  ← ${event.ok ? "ok" : "error"}：${firstLine(event.output)}\n`);
+        break;
+      case "context.trim":
+        process.stderr.write(
+          `  [上下文] 省略 ${event.droppedMessages} 条较早消息（≈${event.estimatedTokens} tokens，预算 ${event.budgetTokens}）\n`,
+        );
+        break;
+      case "agent.pre_step":
+        if (verbose) process.stderr.write(`  · pre_step ${event.step}：${firstLine(event.note)}\n`);
         break;
       case "turn.end":
         process.stderr.write(

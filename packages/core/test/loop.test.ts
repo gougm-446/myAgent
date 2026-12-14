@@ -67,6 +67,36 @@ function toolCall(id: string, name: string, args: unknown): ModelDelta[] {
   ];
 }
 
+function multiToolCalls(calls: Array<{ id: string; name: string; args: unknown }>): ModelDelta[] {
+  return [
+    {
+      type: "done",
+      content: "",
+      toolCalls: calls.map((call) => ({
+        id: call.id,
+        name: call.name,
+        arguments: JSON.stringify(call.args),
+      })),
+    },
+  ];
+}
+
+function trackingTool(name: string, tracker: { active: number; max: number }): ToolDefinition {
+  return {
+    name,
+    description: `慢速只读工具 ${name}`,
+    parameters: { type: "object", properties: {} },
+    permission: "read",
+    async execute() {
+      tracker.active += 1;
+      tracker.max = Math.max(tracker.max, tracker.active);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      tracker.active -= 1;
+      return { ok: true, output: `${name}:ok` };
+    },
+  };
+}
+
 describe("runTurn", () => {
   it("按顺序记录事件并把工具结果回传给模型", async () => {
     const provider = new ScriptedProvider([
@@ -182,5 +212,166 @@ describe("runTurn", () => {
     expect(result.reason).toBe("error");
     expect(result.error).toContain("脚本步骤已用尽");
     expect(session.events.at(-1)).toMatchObject({ type: "turn.end", reason: "error" });
+  });
+
+  it("上下文超预算时按轮裁剪并记录 context.trim", async () => {
+    const provider = new ScriptedProvider([[{ type: "done", content: "好", toolCalls: [] }]]);
+    const session = new MemorySession();
+    const result = await runTurn("新问题", {
+      provider,
+      registry: createToolRegistry([]),
+      policy: createPermissivePolicy(),
+      session,
+      model: "test-model",
+      cwd: "/tmp",
+      contextLimit: 60,
+      history: [
+        { role: "user", content: "旧".repeat(500) },
+        { role: "assistant", content: "旧答".repeat(500) },
+      ],
+    });
+
+    expect(result.reason).toBe("completed");
+    const trim = session.events.find((event) => event.type === "context.trim");
+    expect(trim).toMatchObject({ droppedMessages: 2, keptMessages: 1 });
+    expect(provider.requests[0]?.messages).toEqual([{ role: "user", content: "新问题" }]);
+    expect(provider.requests[0]?.system).toContain("已省略");
+  });
+
+  it("整轮超时后以 aborted 结束", async () => {
+    const provider: ModelProvider = {
+      id: "hang",
+      async *stream(request: ModelRequest): AsyncIterable<ModelDelta> {
+        await new Promise<never>((_, reject) => {
+          request.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+            once: true,
+          });
+        });
+      },
+    };
+    const session = new MemorySession();
+    const result = await runTurn("卡住", {
+      provider,
+      registry: createToolRegistry([]),
+      policy: createPermissivePolicy(),
+      session,
+      model: "test-model",
+      cwd: "/tmp",
+      turnTimeoutMs: 25,
+    });
+
+    expect(result.reason).toBe("aborted");
+    expect(session.events.at(-1)).toMatchObject({ type: "turn.end", reason: "aborted" });
+  });
+
+  it("同一批只读工具并发执行，结果仍按调用顺序落盘", async () => {
+    const tracker = { active: 0, max: 0 };
+    const provider = new ScriptedProvider([
+      multiToolCalls([
+        { id: "a", name: "read_a", args: {} },
+        { id: "b", name: "read_b", args: {} },
+        { id: "c", name: "read_c", args: {} },
+      ]),
+      [{ type: "done", content: "完成", toolCalls: [] }],
+    ]);
+    const session = new MemorySession();
+    const result = await runTurn("并发读", {
+      provider,
+      registry: createToolRegistry([
+        trackingTool("read_a", tracker),
+        trackingTool("read_b", tracker),
+        trackingTool("read_c", tracker),
+      ]),
+      policy: createPermissivePolicy(),
+      session,
+      model: "test-model",
+      cwd: "/tmp",
+    });
+
+    expect(result.reason).toBe("completed");
+    expect(tracker.max).toBe(3);
+    const results = session.events.filter(
+      (event): event is Extract<AgentEvent, { type: "tool.result" }> =>
+        event.type === "tool.result",
+    );
+    expect(results.map((event) => event.callId)).toEqual(["a", "b", "c"]);
+  });
+
+  it("关闭并发时只读工具逐个执行", async () => {
+    const tracker = { active: 0, max: 0 };
+    const provider = new ScriptedProvider([
+      multiToolCalls([
+        { id: "a", name: "read_a", args: {} },
+        { id: "b", name: "read_b", args: {} },
+      ]),
+      [{ type: "done", content: "完成", toolCalls: [] }],
+    ]);
+    const session = new MemorySession();
+    await runTurn("串行读", {
+      provider,
+      registry: createToolRegistry([
+        trackingTool("read_a", tracker),
+        trackingTool("read_b", tracker),
+      ]),
+      policy: createPermissivePolicy(),
+      session,
+      model: "test-model",
+      cwd: "/tmp",
+      parallelReads: false,
+    });
+
+    expect(tracker.max).toBe(1);
+  });
+
+  it("preStep 返回的 systemAppend 会进入请求并记录事件", async () => {
+    const provider = new ScriptedProvider([[{ type: "done", content: "好", toolCalls: [] }]]);
+    const session = new MemorySession();
+    const seenSteps: number[] = [];
+    await runTurn("按规则来", {
+      provider,
+      registry: createToolRegistry([]),
+      policy: createPermissivePolicy(),
+      session,
+      model: "test-model",
+      cwd: "/tmp",
+      preStep: ({ step }) => {
+        seenSteps.push(step);
+        return { systemAppend: "项目规则：回答前先看 AGENTS.md" };
+      },
+    });
+
+    expect(seenSteps).toEqual([1]);
+    expect(provider.requests[0]?.system).toContain("项目规则：回答前先看 AGENTS.md");
+    const preStep = session.events.find((event) => event.type === "agent.pre_step");
+    expect(preStep).toMatchObject({ step: 1 });
+  });
+
+  it("工具输出超过上限时截断后再回传模型", async () => {
+    const noisyTool: ToolDefinition = {
+      name: "noisy",
+      description: "返回长文本",
+      parameters: { type: "object", properties: {} },
+      permission: "read",
+      execute: () => ({ ok: true, output: "x".repeat(200) }),
+    };
+    const provider = new ScriptedProvider([
+      toolCall("call_noisy", "noisy", {}),
+      [{ type: "done", content: "收到", toolCalls: [] }],
+    ]);
+    const session = new MemorySession();
+    await runTurn("读点长的", {
+      provider,
+      registry: createToolRegistry([noisyTool]),
+      policy: createPermissivePolicy(),
+      session,
+      model: "test-model",
+      cwd: "/tmp",
+      maxToolOutputChars: 10,
+    });
+
+    const toolMessage = provider.requests[1]?.messages.at(-1);
+    expect(toolMessage?.role).toBe("tool");
+    expect(toolMessage?.content).toContain("输出已截断");
+    expect(toolMessage?.content.length).toBeLessThan(50);
   });
 });

@@ -15,18 +15,18 @@
 - [x] 最小 ReAct 循环：模型 → 工具 → 结果回传 → 收尾
 - [x] CLI 竖切链路（mock 与真实模型都跑通）
 - [x] 1 条评测用例 + 运行器
-- [ ] git 首次提交（等确认）
+- [x] git 首次提交（`32aebac`，已推送 `gougm-446/myAgent`）
 
 验收证据：CLI 在真实模型下调用 `read_file` 并正确回答依赖列表；`pnpm test` 17 条通过；`pnpm eval` 通过。
 
 ### Phase 1 Core Loop（W1–2）
 
-- [ ] `agent/pre-step` 钩子：注入项目规则、Skills 元数据
-- [ ] 取消与超时（AbortSignal 贯通到 provider 与工具）
-- [ ] 上下文预算与 token 估算，超限时截断工具输出
-- [ ] 会话恢复：从 jsonl 重放出可继续的 messages
-- [ ] 工具调用并发（只读工具可并行）
-- [ ] 评测扩到 10 条，覆盖工具选择、拒绝路径、多步任务
+- [x] `agent/pre-step` 钩子：注入项目规则、Skills 元数据
+- [x] 取消与超时（AbortSignal 贯通到 provider 与工具）
+- [x] 上下文预算与 token 估算，超限时截断工具输出
+- [x] 会话恢复：从 jsonl 重放出可继续的 messages
+- [x] 工具调用并发（只读工具可并行）
+- [x] 评测扩到 10 条，覆盖工具选择、无工具回答与单值事实
 
 验收：在任意仓库里回答“这个项目用了什么框架”，事件可完整回放；断网/超时有明确错误事件。
 

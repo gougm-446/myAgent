@@ -11,7 +11,11 @@ export interface CliOptions {
   apiKey: string | undefined;
   headers: Record<string, string> | undefined;
   sessionDir: string;
+  /** 指定会话 id；不给时按启动时间生成。 */
+  sessionId: string | undefined;
+  resume: boolean;
   maxSteps: number;
+  timeoutSeconds: number | undefined;
   verbose: boolean;
 }
 
@@ -25,7 +29,10 @@ export function parseArgs(argv: string[]): CliOptions {
   let baseUrl = process.env.MY_AGENT_BASE_URL;
   let apiKey = process.env.MY_AGENT_API_KEY;
   let sessionDir = process.env.MY_AGENT_SESSION_DIR ?? DEFAULT_SESSION_DIR;
+  let sessionId: string | undefined = process.env.MY_AGENT_SESSION;
+  let resume = false;
   let maxSteps = 20;
+  let timeoutSeconds: number | undefined;
   let verbose = false;
   const headers = parseHeaders(process.env.MY_AGENT_HEADERS);
   const words: string[] = [];
@@ -72,10 +79,24 @@ export function parseArgs(argv: string[]): CliOptions {
         sessionDir = next(index + 1, arg);
         index += 1;
         break;
+      case "--session":
+        sessionId = next(index + 1, arg);
+        index += 1;
+        break;
+      case "--resume":
+        resume = true;
+        break;
       case "--max-steps":
         maxSteps = Number.parseInt(next(index + 1, arg), 10);
         index += 1;
         break;
+      case "--timeout": {
+        const value = Number.parseFloat(next(index + 1, arg));
+        if (!Number.isFinite(value) || value <= 0) throw new Error("--timeout 必须是正数（秒）");
+        timeoutSeconds = value;
+        index += 1;
+        break;
+      }
       case "--verbose":
         verbose = true;
         break;
@@ -86,6 +107,11 @@ export function parseArgs(argv: string[]): CliOptions {
   }
 
   if (!Number.isFinite(maxSteps) || maxSteps <= 0) throw new Error("--max-steps 必须是正整数");
+  if (sessionId !== undefined) {
+    if (sessionId.trim() === "" || /[/\\]/.test(sessionId) || sessionId.includes("..")) {
+      throw new Error("--session 只能使用不含路径分隔符的会话名");
+    }
+  }
 
   return {
     prompt: words.join(" ").trim(),
@@ -96,7 +122,10 @@ export function parseArgs(argv: string[]): CliOptions {
     apiKey,
     headers,
     sessionDir,
+    sessionId,
+    resume,
     maxSteps,
+    timeoutSeconds,
     verbose,
   };
 }
@@ -121,7 +150,7 @@ function parseHeaders(raw: string | undefined): Record<string, string> | undefin
 
 export function helpText(): string {
   return [
-    "my-agent — 开发 Agent（Phase 0）",
+    "my-agent — 开发 Agent（Phase 1）",
     "",
     "用法",
     "  my-agent [选项] [问题]",
@@ -134,18 +163,24 @@ export function helpText(): string {
     "  --base-url <url>     模型服务根地址",
     "  --api-key <key>      Authorization Bearer 使用的密钥",
     `  --session-dir <dir>  事件日志目录，默认 ${DEFAULT_SESSION_DIR}`,
+    "  --session <id>       指定会话名；配合 --resume 恢复该会话",
+    "  --resume             恢复最近的会话（或 --session 指定的会话）",
     "  --max-steps <n>      单轮最多步数，默认 20",
+    "  --timeout <秒>       单轮总超时，超时以 aborted 结束",
     "  --verbose            打印全部事件",
     "  -h, --help           显示帮助",
     "",
     "环境变量",
     "  MY_AGENT_BASE_URL / MY_AGENT_API_KEY / MY_AGENT_MODEL / MY_AGENT_API",
     "  MY_AGENT_HEADERS     额外请求头，JSON 对象",
+    "  MY_AGENT_SESSION     会话名，等价于 --session",
     "",
     "示例",
     "  MY_AGENT_BASE_URL=http://127.0.0.1:65534/api/saas/openai/v1 \\",
     '    my-agent --cwd . "这个项目用了哪些依赖？"',
     '  my-agent --api mock --cwd . "演示一次工具调用"',
+    "  my-agent --cwd . --resume",
+    "  my-agent --cwd . --session refactor --resume --timeout 120",
     "",
   ].join("\n");
 }

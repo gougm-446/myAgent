@@ -27,7 +27,24 @@ export type {
   PolicyRequest,
 } from "./policy.js";
 export { createDefaultPolicy, createPermissivePolicy, isPathInside } from "./policy.js";
-export type { JsonlSessionOptions, SessionAppender } from "./session.js";
-export { JsonlSessionStore } from "./session.js";
-export type { Approver, RunTurnOptions, TurnResult } from "./loop.js";
+export type { JsonlSessionOptions, SessionAppender, SessionInfo } from "./session.js";
+export { JsonlSessionStore, listSessions } from "./session.js";
+export type {
+  Approver,
+  PreStepHook,
+  PreStepInput,
+  PreStepPatch,
+  RunTurnOptions,
+  TurnResult,
+} from "./loop.js";
 export { buildSystemPrompt, runTurn } from "./loop.js";
+export type { TrimResult } from "./context.js";
+export {
+  estimateMessagesTokens,
+  estimateTextTokens,
+  estimateToolsTokens,
+  splitTurns,
+  trimToBudget,
+} from "./context.js";
+export type { ReplayResult } from "./replay.js";
+export { replayMessages } from "./replay.js";

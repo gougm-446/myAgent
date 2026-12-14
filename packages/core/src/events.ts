@@ -21,6 +21,14 @@ export type AgentEvent =
   | (EventBase & { type: "tool.call"; call: ToolCall })
   | (EventBase & { type: "policy.decision"; callId: string; effect: PolicyEffect; reason: string })
   | (EventBase & { type: "tool.result"; callId: string; name: string; ok: boolean; output: string })
+  | (EventBase & {
+      type: "context.trim";
+      droppedMessages: number;
+      keptMessages: number;
+      estimatedTokens: number;
+      budgetTokens: number;
+    })
+  | (EventBase & { type: "agent.pre_step"; step: number; note: string })
   | (EventBase & { type: "turn.end"; reason: TurnEndReason; text: string; error?: string });
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
